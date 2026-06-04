@@ -1,1 +1,10 @@
-//! Shared core behind the `shotvault` CLI.
+//! Shared core behind the `shotvault` CLI and the `shotvault-menubar` app.
+//!
+//! A screenshot taken anywhere is renamed after the app that was frontmost when
+//! it was taken, moved into a dated folder under Pictures, read for text with
+//! Vision, and recorded in an index you can search.
+//!
+//! The split mirrors ClipVault: everything here is usable from either front end,
+//! and neither front end knows about the other.
+
+pub mod paths;
