@@ -8,3 +8,4 @@
 //! and neither front end knows about the other.
 
 pub mod paths;
+pub mod screenshot;
