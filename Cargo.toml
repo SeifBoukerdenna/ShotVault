@@ -22,3 +22,70 @@ uuid = { version = "1.25.0", features = ["v4", "serde"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# AppKit and Vision are only pulled in on macOS so the core stays portable.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3.2"
+features = ["NSArray", "NSDictionary", "NSGeometry", "NSFileManager", "NSNotification", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSData", "NSError", "block2"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3.2"
+features = [
+    "NSAccessibilityProtocols",
+    "NSAlert",
+    "NSAnimationContext",
+    "NSApplication",
+    "NSBezierPath",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSButtonCell",
+    "NSCell",
+    "NSBox",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSGradient",
+    "NSHapticFeedback",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImageRep",
+    "NSImage",
+    "NSImageCell",
+    "NSImageView",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSPasteboard",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSSavePanel",
+    "NSScreen",
+    "NSScrollView",
+    "NSShadow",
+    "NSSharingService",
+    "NSSound",
+    "NSClipView",
+    "NSSearchField",
+    "NSSearchFieldCell",
+    "NSSlider",
+    "NSSliderCell",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSParagraphStyle",
+    "NSStepper",
+    "NSStringDrawing",
+    "NSAttributedString",
+    "NSTextField",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+    "NSWorkspace",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+]
