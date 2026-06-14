@@ -8,6 +8,7 @@
 //! and neither front end knows about the other.
 
 pub mod index;
+pub mod ocr;
 pub mod paths;
 pub mod screenshot;
 pub mod source;

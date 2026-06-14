@@ -26,6 +26,7 @@ libc = "0.2"
 # AppKit and Vision are only pulled in on macOS so the core stays portable.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
+objc2-vision = "0.3.2"
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
 version = "0.3.2"
