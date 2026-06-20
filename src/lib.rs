@@ -13,3 +13,4 @@ pub mod paths;
 pub mod rules;
 pub mod screenshot;
 pub mod source;
+pub mod vault;
