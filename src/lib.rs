@@ -8,9 +8,11 @@
 //! and neither front end knows about the other.
 
 pub mod index;
+pub mod lock;
 pub mod ocr;
 pub mod paths;
 pub mod rules;
 pub mod screenshot;
 pub mod source;
 pub mod vault;
+pub mod watch;
