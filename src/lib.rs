@@ -7,6 +7,7 @@
 //! The split mirrors ClipVault: everything here is usable from either front end,
 //! and neither front end knows about the other.
 
+pub mod display;
 pub mod index;
 pub mod lock;
 pub mod ocr;
