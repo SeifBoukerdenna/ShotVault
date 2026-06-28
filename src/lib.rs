@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod display;
+pub mod fuzzy;
 pub mod index;
 pub mod lock;
 pub mod ocr;
