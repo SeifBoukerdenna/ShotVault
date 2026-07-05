@@ -14,6 +14,7 @@ pub mod index;
 pub mod lock;
 pub mod ocr;
 pub mod paths;
+pub mod query;
 pub mod retention;
 pub mod rules;
 pub mod screenshot;
