@@ -18,6 +18,8 @@ pub mod ocr;
 pub mod paths;
 pub mod query;
 pub mod retention;
+#[cfg(target_os = "macos")]
+pub mod reveal;
 pub mod rules;
 pub mod screenshot;
 pub mod source;
