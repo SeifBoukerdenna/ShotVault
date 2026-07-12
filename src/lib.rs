@@ -17,6 +17,7 @@ pub mod lock;
 pub mod ocr;
 pub mod paths;
 pub mod query;
+pub mod rebuild;
 pub mod retention;
 #[cfg(target_os = "macos")]
 pub mod reveal;
