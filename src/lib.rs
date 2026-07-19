@@ -12,6 +12,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod display;
+pub mod doctor;
 pub mod export;
 pub mod fuzzy;
 pub mod index;
