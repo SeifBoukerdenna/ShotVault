@@ -25,5 +25,6 @@ pub mod reveal;
 pub mod rules;
 pub mod screenshot;
 pub mod source;
+pub mod stats;
 pub mod vault;
 pub mod watch;
