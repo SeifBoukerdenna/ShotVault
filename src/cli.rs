@@ -3,7 +3,10 @@
 //! Parsing only decides *what was asked for*. Nothing here opens a file or reads
 //! the index, which is why every function below is testable on its own.
 
+use std::path::PathBuf;
+
 use crate::display;
+use crate::export;
 use crate::query::{Filter, NumberedEntry};
 
 /// How many entries `list` shows when no count is given.
@@ -19,6 +22,14 @@ usage: shotvault <command>
   open <n>              open the screenshot numbered n in a listing
   reveal <n>            show it in the Finder instead
   rebuild               rebuild the index by re-scanning the vault
+  doctor                report what ShotVault can see from here
+  stats [--html]        counts by app and by day, or a page in your browser
+  export [--csv|--md]   write the whole index out; -o <file> to choose where
+  prune [--dry-run]     delete anything past the retention age
+  pin <n> / unpin <n>   keep a screenshot regardless of retention
+  tag <n> <label>       add a label search will match
+  untag <n> <label>     remove one
+  delete <n>            delete the screenshot and its entry
   version               which build this is
   help                  this message
 
@@ -45,9 +56,50 @@ pub enum Command {
     Rebuild,
     /// Print [`USAGE`].
     Help,
+    /// Report what ShotVault can see from where it is running.
+    Doctor,
+    /// Keep a screenshot regardless of the retention rule, or stop keeping it.
+    Pin {
+        entry: usize,
+        pinned: bool,
+    },
+    /// Add or remove a label that search will match.
+    Tag {
+        entry: usize,
+        tag: String,
+        adding: bool,
+    },
+    /// Delete a screenshot and its entry.
+    Delete {
+        entry: usize,
+    },
+    /// Counts by app and by day, and where the space is going.
+    ///
+    /// `as_page` writes a self-contained HTML report and opens it instead of
+    /// printing to the terminal.
+    Stats {
+        as_page: bool,
+    },
     Search {
         term: String,
         filter: Filter,
+    },
+    /// Write the whole index out in a format something else can read.
+    ///
+    /// `path` is `None` when the user did not say where, which means stdout — so
+    /// `shotvault export --csv | pbcopy` works without a temporary file.
+    Export {
+        format: export::Format,
+        path: Option<PathBuf>,
+    },
+    /// Delete everything past the configured retention age.
+    ///
+    /// `dry_run` reports what would go without touching anything. It exists
+    /// because this is the only command that destroys files the user did not name
+    /// individually, and a rule someone set weeks ago deserves to be checked
+    /// before it runs.
+    Prune {
+        dry_run: bool,
     },
     /// Print the version and quit.
     Version,
@@ -76,8 +128,36 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     match command_name.as_str() {
         "watch" => Ok(Command::Watch),
         "rebuild" => Ok(Command::Rebuild),
+        "doctor" => Ok(Command::Doctor),
+        "stats" => Ok(Command::Stats {
+            as_page: arguments
+                .iter()
+                .any(|argument| argument == "--html" || argument == "--open"),
+        }),
+
+        "pin" => Ok(Command::Pin {
+            entry: parse_entry_number(arguments, "pin")?,
+            pinned: true,
+        }),
+        "unpin" => Ok(Command::Pin {
+            entry: parse_entry_number(arguments, "unpin")?,
+            pinned: false,
+        }),
+
+        "tag" => parse_tag(arguments, "tag", true),
+        "untag" => parse_tag(arguments, "untag", false),
+
+        "delete" => Ok(Command::Delete {
+            entry: parse_entry_number(arguments, "delete")?,
+        }),
         "help" | "--help" | "-h" => Ok(Command::Help),
         "version" | "--version" | "-V" => Ok(Command::Version),
+        "export" => parse_export(arguments),
+        "prune" => Ok(Command::Prune {
+            dry_run: arguments
+                .iter()
+                .any(|argument| argument == "--dry-run" || argument == "-n"),
+        }),
         "list" => parse_list(arguments),
         "search" => parse_search(arguments),
 
@@ -139,6 +219,36 @@ fn parse_search(arguments: &[String]) -> Result<Command, String> {
     })
 }
 
+/// `export`, optionally with a format flag and `-o <file>`.
+///
+/// JSON is the default because it is the only one of the three that round-trips:
+/// an export nobody chose a format for should be the one that can be read back.
+fn parse_export(arguments: &[String]) -> Result<Command, String> {
+    let mut format = export::Format::Json;
+    let mut path = None;
+
+    let mut remaining = arguments.iter();
+    while let Some(argument) = remaining.next() {
+        if let Some(named) = export::Format::from_flag(argument) {
+            format = named;
+            continue;
+        }
+
+        match argument.as_str() {
+            "-o" | "--output" => {
+                let destination = remaining
+                    .next()
+                    .ok_or_else(|| String::from("'export -o' needs a file after it"))?;
+
+                path = Some(PathBuf::from(destination));
+            }
+            other => return Err(format!("unknown option for 'export': {other}")),
+        }
+    }
+
+    Ok(Command::Export { format, path })
+}
+
 /// Pulls `--app` and `--since` out of `arguments`, returning them and the rest.
 ///
 /// Taken out here rather than matched positionally so a filter can appear on
@@ -193,6 +303,22 @@ fn parse_entry_number(arguments: &[String], command_name: &str) -> Result<usize,
     number
         .parse::<usize>()
         .map_err(|_| format!("Invalid entry number: {number}"))
+}
+
+/// `tag N label`, where everything after the number is one label.
+fn parse_tag(arguments: &[String], command_name: &str, adding: bool) -> Result<Command, String> {
+    let entry = parse_entry_number(arguments, command_name)?;
+
+    let rest = &arguments[1.min(arguments.len())..];
+    if rest.is_empty() {
+        return Err(format!("'{command_name}' needs a label after the number"));
+    }
+
+    Ok(Command::Tag {
+        entry,
+        tag: rest.join(" "),
+        adding,
+    })
 }
 
 /// The first argument, or an error naming what was missing.
@@ -335,11 +461,114 @@ mod tests {
         assert!(parse(&args(&["reveal", "abc"])).is_err());
     }
 
+    /// The bug that made every command start the daemon: a typo fell through to
+    /// a catch-all that returned `Watch`.
+    #[test]
+    fn stats_takes_an_html_flag() {
+        assert_eq!(
+            parse(&args(&["stats"])),
+            Ok(Command::Stats { as_page: false })
+        );
+        assert_eq!(
+            parse(&args(&["stats", "--html"])),
+            Ok(Command::Stats { as_page: true })
+        );
+    }
+
+    #[test]
+    fn pin_and_unpin_are_the_same_command() {
+        assert_eq!(
+            parse(&args(&["pin", "2"])),
+            Ok(Command::Pin {
+                entry: 2,
+                pinned: true
+            })
+        );
+        assert_eq!(
+            parse(&args(&["unpin", "2"])),
+            Ok(Command::Pin {
+                entry: 2,
+                pinned: false
+            })
+        );
+    }
+
+    #[test]
+    fn tag_joins_the_rest_of_the_line() {
+        assert_eq!(
+            parse(&args(&["tag", "3", "tax", "receipt"])),
+            Ok(Command::Tag {
+                entry: 3,
+                tag: String::from("tax receipt"),
+                adding: true
+            })
+        );
+    }
+
+    #[test]
+    fn tag_needs_a_label() {
+        assert!(parse(&args(&["tag", "3"])).is_err());
+    }
+
+    #[test]
+    fn delete_takes_a_number() {
+        assert_eq!(
+            parse(&args(&["delete", "1"])),
+            Ok(Command::Delete { entry: 1 })
+        );
+    }
+
     #[test]
     fn version_is_a_command_in_every_spelling() {
         assert_eq!(parse(&args(&["version"])), Ok(Command::Version));
         assert_eq!(parse(&args(&["--version"])), Ok(Command::Version));
         assert_eq!(parse(&args(&["-V"])), Ok(Command::Version));
+    }
+
+    #[test]
+    fn export_defaults_to_json_on_stdout() {
+        assert_eq!(
+            parse(&args(&["export"])),
+            Ok(Command::Export {
+                format: export::Format::Json,
+                path: None
+            })
+        );
+    }
+
+    #[test]
+    fn export_takes_a_format_and_a_destination() {
+        assert_eq!(
+            parse(&args(&["export", "--csv", "-o", "/tmp/shots.csv"])),
+            Ok(Command::Export {
+                format: export::Format::Csv,
+                path: Some(PathBuf::from("/tmp/shots.csv"))
+            })
+        );
+    }
+
+    /// `-o` with nothing after it would otherwise write to a file named by the
+    /// next flag, or to none at all.
+    #[test]
+    fn export_rejects_a_dangling_output_flag() {
+        assert!(parse(&args(&["export", "-o"])).is_err());
+    }
+
+    #[test]
+    fn export_rejects_an_option_it_does_not_know() {
+        assert!(parse(&args(&["export", "--xml"])).is_err());
+    }
+
+    #[test]
+    fn prune_is_a_dry_run_only_when_asked() {
+        assert_eq!(
+            parse(&args(&["prune"])),
+            Ok(Command::Prune { dry_run: false })
+        );
+        assert_eq!(
+            parse(&args(&["prune", "--dry-run"])),
+            Ok(Command::Prune { dry_run: true })
+        );
     }
 
     #[test]

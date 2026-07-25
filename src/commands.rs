@@ -10,7 +10,7 @@ use notify::{Event, RecursiveMode, Result, Watcher};
 
 use crate::{
     cli::{self, Command},
-    config,
+    config, doctor, export,
     index::Index,
     lock, paths,
     query::{self, Filter},
@@ -28,10 +28,20 @@ pub fn execute(command: Command) -> Result<()> {
         Command::Open { entry } => show(entry, Show::Image),
         Command::Reveal { entry } => show(entry, Show::InFinder),
         Command::Rebuild => rebuild(),
+        Command::Doctor => {
+            doctor::report();
+            Ok(())
+        }
+        Command::Stats { as_page } => stats(as_page),
+        Command::Export { format, path } => write_export(format, path.as_deref()),
+        Command::Prune { dry_run } => prune(dry_run),
         Command::Version => {
             println!("shotvault {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        Command::Pin { entry, pinned } => pin(entry, pinned),
+        Command::Tag { entry, tag, adding } => tag_entry(entry, &tag, adding),
+        Command::Delete { entry } => delete(entry),
         Command::Help => {
             println!("{}", cli::USAGE);
             Ok(())
@@ -78,6 +88,208 @@ fn rebuild() -> Result<()> {
     println!("wrote {} entries", entries.len());
 
     Ok(())
+}
+
+/// Keeps a screenshot regardless of the retention rule, or stops keeping it.
+fn pin(number: usize, pinned: bool) -> Result<()> {
+    let index = Index::open(paths::shotvault_directory())?;
+    let Some(entry) = resolve(number, &index)? else {
+        return Ok(());
+    };
+
+    index.update(entry.id, |entry| entry.pinned = pinned)?;
+
+    println!(
+        "{} {}",
+        if pinned { "pinned" } else { "unpinned" },
+        entry
+            .current_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    );
+
+    Ok(())
+}
+
+/// Adds or removes a label that search will match.
+fn tag_entry(number: usize, tag: &str, adding: bool) -> Result<()> {
+    let index = Index::open(paths::shotvault_directory())?;
+    let Some(entry) = resolve(number, &index)? else {
+        return Ok(());
+    };
+
+    let label = tag.trim().to_lowercase();
+    if label.is_empty() {
+        eprintln!("a label cannot be blank");
+        std::process::exit(1);
+    }
+
+    index.update(entry.id, |entry| {
+        if adding {
+            // Lowercased and de-duplicated, so "Receipt" and "receipt" are one
+            // label rather than two that search treats alike but the UI shows
+            // twice.
+            if !entry.tags.contains(&label) {
+                entry.tags.push(label.clone());
+            }
+        } else {
+            entry.tags.retain(|existing| existing != &label);
+        }
+    })?;
+
+    println!("{} {label}", if adding { "tagged" } else { "untagged" });
+    Ok(())
+}
+
+/// Deletes the screenshot and its entry.
+fn delete(number: usize) -> Result<()> {
+    let index = Index::open(paths::shotvault_directory())?;
+    let Some(entry) = resolve(number, &index)? else {
+        return Ok(());
+    };
+
+    // The file first: an entry pointing at a deleted image is a stale record the
+    // user can clear, while an image with no entry is invisible and effectively
+    // lost.
+    match std::fs::remove_file(&entry.current_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!("could not delete {}: {error}", entry.current_path.display());
+            std::process::exit(1);
+        }
+    }
+
+    index.remove(entry.id)?;
+    println!("deleted {}", entry.current_path.display());
+
+    Ok(())
+}
+
+/// Writes the whole index out in `format`, to `path` or to stdout.
+fn write_export(format: export::Format, path: Option<&std::path::Path>) -> Result<()> {
+    let index = Index::open(paths::shotvault_directory())?;
+    let entries = index.entries()?;
+    let rendered = export::render(&entries, format);
+
+    let Some(path) = path else {
+        // No `-o` means stdout, so the output can be piped. Nothing else is
+        // printed in that case: a "wrote N entries" line on stdout would end up
+        // inside whatever the export was piped into.
+        print!("{rendered}");
+        return Ok(());
+    };
+
+    std::fs::write(path, rendered)?;
+
+    println!(
+        "wrote {} screenshot{} to {}",
+        entries.len(),
+        if entries.len() == 1 { "" } else { "s" },
+        path.display()
+    );
+
+    Ok(())
+}
+
+/// Deletes everything past the retention age, or says what that would be.
+///
+/// The dry run goes through the same [`retention::expired`] the real prune uses,
+/// rather than a second rule written to describe the first — which is how a
+/// preview ends up disagreeing with what happens.
+fn prune(dry_run: bool) -> Result<()> {
+    let settings = config::load();
+    let index = Index::open(paths::shotvault_directory())?;
+
+    if settings.retention_days == 0 {
+        println!("retention is off; nothing is pruned");
+        println!("set `retention_days` in config.json, or use Preferences in the menu bar app");
+        return Ok(());
+    }
+
+    if !dry_run {
+        let pruned = retention::prune(&settings, &index)?;
+
+        if pruned.is_empty() {
+            println!("nothing is past {} days", settings.retention_days);
+        } else {
+            println!(
+                "deleted {} screenshot{} and {} index entr{}",
+                pruned.images,
+                if pruned.images == 1 { "" } else { "s" },
+                pruned.entries,
+                if pruned.entries == 1 { "y" } else { "ies" }
+            );
+        }
+
+        return Ok(());
+    }
+
+    let entries = index.entries()?;
+    let Some(cutoff) = retention::cutoff_for(settings.retention_days, chrono::Utc::now()) else {
+        println!("nothing is past {} days", settings.retention_days);
+        return Ok(());
+    };
+
+    let doomed = retention::expired(&entries, cutoff);
+
+    if doomed.is_empty() {
+        println!("nothing is past {} days", settings.retention_days);
+        return Ok(());
+    }
+
+    println!(
+        "{} screenshot{} past {} days would be deleted:",
+        doomed.len(),
+        if doomed.len() == 1 { "" } else { "s" },
+        settings.retention_days
+    );
+
+    for entry in doomed {
+        println!("  {}", crate::display::row(entry));
+    }
+
+    println!("\nrun `shotvault prune` without --dry-run to delete them");
+
+    Ok(())
+}
+
+/// Counts by app and by day, and where the space is going.
+fn stats(as_page: bool) -> Result<()> {
+    let index = Index::open(paths::shotvault_directory())?;
+    let entries = index.entries()?;
+
+    if entries.is_empty() {
+        println!("no screenshots indexed yet");
+        return Ok(());
+    }
+
+    if !as_page {
+        print!("{}", crate::stats::summarise(&entries));
+        return Ok(());
+    }
+
+    // Written beside the index rather than into a temp directory, so it is
+    // somewhere findable and gets overwritten rather than accumulating.
+    let path = paths::shotvault_directory().join("report.html");
+    std::fs::write(&path, crate::stats::to_html(&entries))?;
+
+    println!("wrote {}", path.display());
+    reveal::open(&path);
+
+    Ok(())
+}
+
+/// The entry a listing number names, reporting the failure the way `show` does.
+fn resolve(number: usize, index: &Index) -> Result<Option<crate::index::IndexEntry>> {
+    let Some(entry) = query::entry_at(number, index)? else {
+        let total = query::entry_count(index)?;
+        eprintln!("no entry {number}; you have {total}");
+        std::process::exit(1);
+    };
+
+    Ok(Some(entry))
 }
 
 /// The daemon: file screenshots as they land, until interrupted.
