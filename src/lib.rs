@@ -18,6 +18,8 @@ pub mod fuzzy;
 pub mod index;
 pub mod lock;
 #[cfg(target_os = "macos")]
+pub mod login;
+#[cfg(target_os = "macos")]
 pub mod modal;
 #[cfg(target_os = "macos")]
 pub mod native;
