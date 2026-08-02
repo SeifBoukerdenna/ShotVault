@@ -17,6 +17,10 @@ pub mod export;
 pub mod fuzzy;
 pub mod index;
 pub mod lock;
+#[cfg(target_os = "macos")]
+pub mod modal;
+#[cfg(target_os = "macos")]
+pub mod native;
 pub mod ocr;
 pub mod paths;
 pub mod query;
