@@ -24,6 +24,8 @@ pub mod modal;
 #[cfg(target_os = "macos")]
 pub mod native;
 pub mod ocr;
+#[cfg(target_os = "macos")]
+pub mod palette;
 pub mod paths;
 pub mod query;
 pub mod rebuild;
