@@ -19,6 +19,9 @@ pub mod index;
 pub mod lock;
 #[cfg(target_os = "macos")]
 pub mod login;
+/// The macOS menu bar app and the windows it opens.
+#[cfg(target_os = "macos")]
+pub mod menubar;
 #[cfg(target_os = "macos")]
 pub mod modal;
 #[cfg(target_os = "macos")]

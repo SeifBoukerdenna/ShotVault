@@ -12,6 +12,11 @@ path = "src/lib.rs"
 name = "shotvault"
 path = "src/main.rs"
 
+# The macOS menu bar app.
+[[bin]]
+name = "shotvault-menubar"
+path = "src/bin/shotvault-menubar.rs"
+
 [dependencies]
 chrono = { version = "0.4.45", features = ["serde"] }
 ctrlc = "3.5.2"
@@ -27,6 +32,8 @@ libc = "0.2"
 # AppKit and Vision are only pulled in on macOS so the core stays portable.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+global-hotkey = "0.8.0"
+muda = "0.19.3"
 objc2 = "0.6.4"
 objc2-service-management = "0.3.2"
 objc2-quartz-core = { version = "0.3.2", features = ["CALayer"] }
