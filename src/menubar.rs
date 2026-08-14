@@ -39,8 +39,8 @@ use objc2_foundation::{
 use crate::config::Config;
 use crate::index::{Index, IndexEntry};
 use crate::{
-    config, display, index, lock, login, native, palette, paths, query, retention, reveal, vault,
-    watch,
+    config, display, index, lock, login, native, palette, paths, preferences, query, retention,
+    reveal, vault, watch,
 };
 
 /// How often the main thread checks for menu clicks and hotkey presses.
@@ -353,8 +353,9 @@ fn onboard(mtm: MainThreadMarker, settings: &mut Config) {
         )
     } else {
         format!(
-            "ShotVault cannot reach {}.\n\nmacOS only grants access to a folder you \
-             pick yourself, so nothing will be filed until it can be reached.",
+            "ShotVault needs permission to watch {}.\n\nOpen Preferences and choose \
+             that folder — macOS only grants access to a folder you pick yourself. \
+             Until then nothing will be filed.",
             watching.display()
         )
     };
@@ -563,6 +564,7 @@ enum Action {
     /// Drop the status item's menu, the way clicking the icon does.
     Menu,
     Palette,
+    Preferences,
     Rebuild,
     ToggleLogin,
     Open(PathBuf),
@@ -708,6 +710,23 @@ fn perform(app: &Rc<RefCell<App>>, action: Action) -> Result<()> {
             Ok(())
         }
 
+        Action::Preferences => {
+            let (mtm, settings) = {
+                let app = app.borrow();
+                (app.mtm, app.settings.clone())
+            };
+
+            let Some(updated) = preferences::show(mtm, &settings)? else {
+                return Ok(());
+            };
+
+            config::save(&updated)?;
+
+            let mut app = app.borrow_mut();
+            app.settings = updated;
+            app.rebuild_menu()
+        }
+
         Action::Rebuild => app.borrow_mut().rebuild_index(),
 
         Action::ToggleLogin => {
@@ -753,6 +772,7 @@ struct App {
     search_item: MenuId,
     rebuild_item: MenuId,
     folder_item: MenuId,
+    preferences_item: MenuId,
     login_item: MenuId,
     stats_item: MenuId,
     about_item: MenuId,
@@ -781,6 +801,7 @@ impl App {
             search_item: MenuId::new("search"),
             rebuild_item: MenuId::new("rebuild"),
             folder_item: MenuId::new("folder"),
+            preferences_item: MenuId::new("preferences"),
             login_item: MenuId::new("login"),
             stats_item: MenuId::new("stats"),
             about_item: MenuId::new("about"),
@@ -895,12 +916,20 @@ impl App {
         );
         let folder = MenuItem::with_id(self.folder_item.clone(), "Open Vault Folder", true, None);
         let rebuild = MenuItem::with_id(self.rebuild_item.clone(), "Rebuild Index", true, None);
+        let preferences = MenuItem::with_id(
+            self.preferences_item.clone(),
+            "Preferences…",
+            true,
+            Some(Accelerator::new(Some(Modifiers::SUPER), Code::Comma)),
+        );
+
         let stats = MenuItem::with_id(self.stats_item.clone(), "Statistics…", true, None);
 
         menu.append(&search)?;
         menu.append(&folder)?;
         menu.append(&stats)?;
         menu.append(&rebuild)?;
+        menu.append(&preferences)?;
 
         // A checkbox rather than a preference, because it is a system setting
         // the user can also change in Settings › General › Login Items — and the
@@ -1011,6 +1040,10 @@ impl App {
 
         if id == &self.rebuild_item {
             return Action::Rebuild;
+        }
+
+        if id == &self.preferences_item {
+            return Action::Preferences;
         }
 
         if id == &self.login_item {

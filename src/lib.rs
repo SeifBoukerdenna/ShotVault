@@ -30,6 +30,8 @@ pub mod ocr;
 #[cfg(target_os = "macos")]
 pub mod palette;
 pub mod paths;
+#[cfg(target_os = "macos")]
+pub mod preferences;
 pub mod query;
 pub mod rebuild;
 pub mod retention;
