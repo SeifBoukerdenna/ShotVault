@@ -15,6 +15,8 @@ pub mod display;
 pub mod doctor;
 pub mod export;
 pub mod fuzzy;
+#[cfg(target_os = "macos")]
+pub mod gallery;
 pub mod index;
 pub mod lock;
 #[cfg(target_os = "macos")]

@@ -39,8 +39,8 @@ use objc2_foundation::{
 use crate::config::Config;
 use crate::index::{Index, IndexEntry};
 use crate::{
-    config, display, index, lock, login, native, palette, paths, preferences, query, retention,
-    reveal, vault, watch,
+    config, display, gallery, index, lock, login, native, palette, paths, preferences, query,
+    retention, reveal, vault, watch,
 };
 
 /// How often the main thread checks for menu clicks and hotkey presses.
@@ -127,6 +127,14 @@ pub fn run() -> Result<()> {
 
     // Opens the palette as soon as the app is up, for screenshots and for
     // checking it dismisses without needing the shortcut to be pressed by hand.
+    if std::env::var_os("SHOTVAULT_GALLERY").is_some() {
+        let settings = app.borrow().settings.clone();
+        // Held for the run loop's lifetime; the window is not modal, so the app
+        // has to keep it alive itself.
+        let gallery = gallery::open(mtm, &settings)?;
+        app.borrow_mut().gallery = Some(gallery);
+    }
+
     if std::env::var_os("SHOTVAULT_PALETTE").is_some() {
         let settings = app.borrow().settings.clone();
         match palette::show(mtm, &settings)? {
@@ -144,9 +152,12 @@ pub fn run() -> Result<()> {
 
     let hotkeys = GlobalHotKeyManager::new()?;
 
-    let palette_shortcut = {
+    let (palette_shortcut, gallery_shortcut) = {
         let settings = &app.borrow().settings;
-        register_hotkey(&hotkeys, &settings.hotkey, "search")
+        (
+            register_hotkey(&hotkeys, &settings.hotkey, "search"),
+            register_hotkey(&hotkeys, &settings.gallery_hotkey, "the gallery"),
+        )
     };
 
     // Anything macOS refused goes in the menu, so a shortcut that does nothing
@@ -154,11 +165,14 @@ pub fn run() -> Result<()> {
     {
         let mut app = app.borrow_mut();
 
-        let refused: Vec<String> = [(palette_shortcut, app.settings.hotkey.clone())]
-            .into_iter()
-            .filter(|(registered, _)| registered.is_none())
-            .map(|(_, spelling)| spelling)
-            .collect();
+        let refused: Vec<String> = [
+            (palette_shortcut, app.settings.hotkey.clone()),
+            (gallery_shortcut, app.settings.gallery_hotkey.clone()),
+        ]
+        .into_iter()
+        .filter(|(registered, _)| registered.is_none())
+        .map(|(_, spelling)| spelling)
+        .collect();
 
         if !refused.is_empty() {
             app.unavailable_shortcuts = refused;
@@ -182,7 +196,7 @@ pub fn run() -> Result<()> {
     // pumps a nested run loop from inside the tick — a menu being tracked, a
     // modal panel, a window being dragged — makes the timer fire again *while
     // the tick is still on the stack*. The tick holds `RefCell` borrows of the
-    // app across a tick, so a re-entrant pass reaching
+    // app across calls like `Gallery::poll`, so a re-entrant pass reaching
     // `borrow_mut` is not a glitch: it panics, and a panic unwinding into an
     // Objective-C callback aborts the process.
     //
@@ -230,7 +244,9 @@ pub fn run() -> Result<()> {
                     continue;
                 }
 
-                if Some(event.id) == palette_shortcut {
+                if Some(event.id) == gallery_shortcut {
+                    planned.push(Action::Gallery);
+                } else if Some(event.id) == palette_shortcut {
                     // Which surface the shortcut opens is the user's choice, the
                     // same way ClipVault's is: the menu is the quicker glance,
                     // search is the quicker find.
@@ -245,7 +261,7 @@ pub fn run() -> Result<()> {
 
             // Holding a shortcut down repeats it, and each repeat is a separate
             // event. Without collapsing them, letting go after half a second
-            // opens the palette once for every repeat that queued up. ClipVault
+            // opens the gallery once for every repeat that queued up. ClipVault
             // words this as "drain first, open once".
             //
             // Order is preserved and only exact repeats are dropped, so a menu
@@ -290,6 +306,27 @@ pub fn run() -> Result<()> {
                 flashing_until.set(None);
                 let app = app.borrow();
                 draw_icon(&app.status_item, app.mtm, ICON_SYMBOL);
+            }
+
+            // The gallery's search field has no delegate — declaring an
+            // Objective-C class for one callback is not worth it — so it is read
+            // here instead. At this tick rate typing feels immediate.
+            let closed = {
+                let app = app.borrow();
+                match app.gallery.as_ref() {
+                    Some(gallery) if gallery.is_open() => {
+                        gallery.poll();
+                        false
+                    }
+                    Some(_) => true,
+                    None => false,
+                }
+            };
+
+            // Dropping it releases the window and unhooks its event monitor,
+            // which would otherwise keep hit-testing cells that are gone.
+            if closed {
+                app.borrow_mut().gallery = None;
             }
         }
     })
@@ -564,6 +601,7 @@ enum Action {
     /// Drop the status item's menu, the way clicking the icon does.
     Menu,
     Palette,
+    Gallery,
     Preferences,
     Rebuild,
     ToggleLogin,
@@ -683,6 +721,24 @@ fn perform(app: &Rc<RefCell<App>>, action: Action) -> Result<()> {
             Ok(())
         }
 
+        Action::Gallery => {
+            // Already open: bring it forward rather than stacking a second copy.
+            if let Some(gallery) = app.borrow().gallery.as_ref() {
+                gallery.present();
+                return Ok(());
+            }
+
+            let (mtm, settings) = {
+                let app = app.borrow();
+                (app.mtm, app.settings.clone())
+            };
+
+            let gallery = gallery::open(mtm, &settings)?;
+            app.borrow_mut().gallery = Some(gallery);
+
+            Ok(())
+        }
+
         Action::Palette => {
             // Cloned out so no borrow is live while the palette is up.
             let (mtm, settings) = {
@@ -769,7 +825,10 @@ struct App {
     menu: Menu,
     ns_menu: Option<Retained<NSMenu>>,
     rows: Vec<Row>,
+    /// The gallery, while it is open. Not modal, so the app owns its lifetime.
+    gallery: Option<gallery::Gallery>,
     search_item: MenuId,
+    gallery_item: MenuId,
     rebuild_item: MenuId,
     folder_item: MenuId,
     preferences_item: MenuId,
@@ -798,7 +857,9 @@ impl App {
             menu: Menu::new(),
             ns_menu: None,
             rows: Vec::new(),
+            gallery: None,
             search_item: MenuId::new("search"),
+            gallery_item: MenuId::new("gallery"),
             rebuild_item: MenuId::new("rebuild"),
             folder_item: MenuId::new("folder"),
             preferences_item: MenuId::new("preferences"),
@@ -914,6 +975,13 @@ impl App {
             }
             .or_else(|| Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyF))),
         );
+        let gallery = MenuItem::with_id(
+            self.gallery_item.clone(),
+            "All Screenshots…",
+            true,
+            accelerator_for(&self.settings.gallery_hotkey)
+                .or_else(|| Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyL))),
+        );
         let folder = MenuItem::with_id(self.folder_item.clone(), "Open Vault Folder", true, None);
         let rebuild = MenuItem::with_id(self.rebuild_item.clone(), "Rebuild Index", true, None);
         let preferences = MenuItem::with_id(
@@ -926,6 +994,7 @@ impl App {
         let stats = MenuItem::with_id(self.stats_item.clone(), "Statistics…", true, None);
 
         menu.append(&search)?;
+        menu.append(&gallery)?;
         menu.append(&folder)?;
         menu.append(&stats)?;
         menu.append(&rebuild)?;
@@ -1028,6 +1097,10 @@ impl App {
 
         if id == &self.search_item {
             return Action::Palette;
+        }
+
+        if id == &self.gallery_item {
+            return Action::Gallery;
         }
 
         if id == &self.folder_item {
