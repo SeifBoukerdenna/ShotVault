@@ -1,3 +1,8 @@
 /target
 
+# Build artifacts. `bundle.sh` and `release.sh` both write here, and the .app
+# plus its zip run to several megabytes per build — regenerable output that
+# would otherwise dominate the repository's history.
+/dist
+
 .DS_Store
