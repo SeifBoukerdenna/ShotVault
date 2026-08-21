@@ -5,4 +5,9 @@
 # would otherwise dominate the repository's history.
 /dist
 
+# Signing material. Neither should ever reach a remote: the profile is tied to
+# one team, and it is downloaded, not authored.
+*.provisionprofile
+*.p12
+
 .DS_Store
