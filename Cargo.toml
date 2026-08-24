@@ -101,3 +101,9 @@ features = [
     "objc2-core-graphics",
     "objc2-quartz-core",
 ]
+
+# Used only by examples/winlist.rs, which finds the on-screen window id so
+# screenshots can capture one window rather than the whole desktop.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
