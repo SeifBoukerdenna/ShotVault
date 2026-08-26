@@ -1,0 +1,88 @@
+# The same four checks the project is developed against, on a clean machine.
+#
+# macOS only, and not as a limitation: the core links Vision and AppKit, so a
+# Linux runner could not build the crate at all — a green badge from one would be
+# testing a program this is not.
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # A warning in CI is a warning that gets ignored. This makes them stop the run.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: fmt · clippy · test
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      # Keyed on the lockfile, so a dependency bump invalidates it and nothing
+      # else does.
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      # --all-targets so the examples and test code are linted too; they are the
+      # parts that rot quietest.
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features
+
+      - name: Tests
+        run: cargo test --all-features
+
+      # Proves the two binaries and the examples still link against AppKit and
+      # Vision — which `cargo test` alone does not, since the pure logic it
+      # covers compiles without either.
+      - name: Build
+        run: cargo build --all-targets --release
+
+  bundle:
+    name: app bundle
+    runs-on: macos-latest
+    needs: check
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      # Unsigned: signing needs a Developer ID in the keychain, which a public
+      # runner has no business holding. This checks that the bundle *assembles* —
+      # Info.plist, icon, both binaries, universal via lipo — which is the part
+      # that breaks silently.
+      - name: Build the unsigned bundle
+        run: SHOTVAULT_UNIVERSAL=1 SHOTVAULT_SKIP_SIGN=1 ./scripts/bundle.sh
+
+      - name: Check both architectures made it in
+        run: |
+          lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar
+          lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar | grep -q arm64
+          lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar | grep -q x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShotVault-unsigned
+          path: dist/ShotVault.app
