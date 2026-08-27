@@ -1,0 +1,41 @@
+# Publishes a universal ShotVault.app when a version tag is pushed.
+#
+# Unsigned, for the same reason the CI bundle job is: signing needs a Developer
+# ID in the keychain, which a public runner has no business holding. The README
+# tells people how to get past Gatekeeper.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build the zip
+        run: ./scripts/release.sh
+
+      - name: Check both architectures made it in
+        run: |
+          lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar | grep -q arm64
+          lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar | grep -q x86_64
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ShotVault.zip
+          generate_release_notes: true
