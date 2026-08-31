@@ -1,23 +1,27 @@
-# Publishes a universal ShotVault.app when a version tag is pushed.
+# Checks that the release path still builds when a version tag is pushed.
 #
-# Unsigned, for the same reason the CI bundle job is: signing needs a Developer
-# ID in the keychain, which a public runner has no business holding. The README
-# tells people how to get past Gatekeeper.
-name: Release
+# It deliberately does not publish. Signing needs a Developer ID in the keychain,
+# and notarization needs credentials — neither of which a public runner has any
+# business holding, so anything built here would be ad-hoc signed and would hit
+# Gatekeeper on every machine that downloaded it. The zip attached to a release
+# is built and notarized locally with `./scripts/release.sh --notarize <profile>`
+# and uploaded by hand.
+#
+# The `bundle` job in ci.yml checks the same thing on every push; this runs it
+# again at the moment it matters most, immediately before a release is cut.
+name: Release build
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  verify:
     runs-on: macos-latest
-
-    permissions:
-      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -27,15 +31,17 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      - name: Build the zip
-        run: ./scripts/release.sh
+      - name: Build the unsigned bundle
+        run: SHOTVAULT_UNIVERSAL=1 SHOTVAULT_SKIP_SIGN=1 ./scripts/bundle.sh
 
       - name: Check both architectures made it in
         run: |
+          lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar
           lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar | grep -q arm64
           lipo -info dist/ShotVault.app/Contents/MacOS/shotvault-menubar | grep -q x86_64
 
-      - uses: softprops/action-gh-release@v2
+      # Unsigned, so it is a build check rather than something to hand anyone.
+      - uses: actions/upload-artifact@v4
         with:
-          files: dist/ShotVault.zip
-          generate_release_notes: true
+          name: ShotVault-unsigned
+          path: dist/ShotVault.app

@@ -45,13 +45,9 @@ Rendered from staged demo data with <code>cargo run --example demodata</code>; n
 Download `ShotVault.zip` from the [latest release][releases], unzip it, and drag
 `ShotVault.app` into `/Applications`.
 
-The build is not signed with a paid Apple Developer certificate, so the first
-launch needs one extra step: **right-click the app → Open**, then confirm. macOS
-remembers the choice. If Gatekeeper refuses outright:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/ShotVault.app
-```
+The build is signed with a Developer ID certificate and notarized by Apple, with
+the ticket stapled into the bundle — so it opens on a double-click, with no
+Gatekeeper warning, even on a machine that is offline.
 
 On first run ShotVault asks you to pick the folder your screenshots land in —
 that is the grant, and it is remembered. Requires macOS 11 or later; universal
@@ -350,10 +346,10 @@ src/
 
 ## Status
 
-Feature-complete and shipping as a direct download: universal binary, bundled
-and zipped by `scripts/release.sh`, published from a tag by the release
-workflow. CI runs fmt, clippy and the tests on every push, and assembles the
-bundle to prove it still links.
+Feature-complete and shipping as a direct download: universal binary, signed
+with a Developer ID, notarized and stapled by `scripts/release.sh --notarize`,
+and published to GitHub Releases. CI runs fmt, clippy and the tests on every
+push, and assembles the bundle to prove it still links.
 
 Sibling project to **ClipVault**, a clipboard manager in the same shape.
 
